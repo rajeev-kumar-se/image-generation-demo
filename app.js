@@ -396,7 +396,7 @@
   async function fetchModelBytes(url, onProgress = () => {}) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Model request failed: HTTP ${response.status}`);
-    const total = Number(response.headers.get("content-length")) || 0;
+    const total = response.headers.has("content-encoding") ? 0 : Number(response.headers.get("content-length")) || 0;
     if (!response.body || typeof response.body.getReader !== "function") {
       return new Uint8Array(await response.arrayBuffer());
     }
@@ -788,13 +788,13 @@
         ort.env.webgpu.powerPreference = "high-performance";
       } catch (_) { /* older builds without the webgpu env block */ }
 
-      setOverlay(true, "Downloading the models…", "U-Net 8.85 MB + digit reader 2.2 MB · one-time, then cached by your browser");
+      setOverlay(true, "Downloading the models…", "U-Net 8.85 MB + digit reader 2.18 MB · runtime downloaded separately");
       const classifierPromise = fetchModelBytes(CLASSIFIER_URL);
       const modelPromise = fetchModelBytes(MODEL_URL, (fraction) => {
         if (!state.loading) return;
         const pct = Math.round(fraction * 100);
         els.overlayTitle.textContent = `Downloading the models… ${pct}%`;
-        els.overlaySub.textContent = "U-Net 8.85 MB + digit reader 2.2 MB · one-time, then cached";
+        els.overlaySub.textContent = "U-Net 8.85 MB + digit reader 2.18 MB · runtime downloaded separately";
         setRuntime("loading", `Loading models · ${pct}%`);
       });
       const [modelBytes, classifierBytes] = await Promise.all([modelPromise, classifierPromise]);
@@ -824,7 +824,7 @@
       state.classifier = null;
       syncGenerateButton();
       setRuntime("error", "Models failed to load");
-      showOverlayError("Couldn’t load the models", "Check your connection, then reload this page. The U-Net (8.85 MB) and digit reader (2.2 MB) load from the same static site.");
+      showOverlayError("Couldn’t load the models", "Check your connection, then reload this page. The U-Net (8.85 MB) and digit reader (2.18 MB) load from the same static site.");
     }
   }
 

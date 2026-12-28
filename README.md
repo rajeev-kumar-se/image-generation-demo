@@ -2,7 +2,7 @@
 
 **Live:** https://rajeev-kumar-se.github.io/image-generation-demo/
 
-A 2.2M-parameter denoising diffusion model (`SimpleUNet`, trained from scratch on
+A 2.21M-parameter denoising diffusion model (`SimpleUNet`, trained from scratch on
 MNIST for 10,000 steps) running **entirely in the browser**. Enter a seed, pick a
 sampler, and watch pure Gaussian noise turn into handwritten digits. A separate
 0.54M-parameter MNIST CNN then reads each finished 32×32 sample and labels it
@@ -13,8 +13,8 @@ site is a folder of static files on GitHub Pages; inference happens on the
 visitor's machine through [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/)
 (WebGPU when available, WebAssembly otherwise).
 
-> The generator is **unconditional**: it does not take a digit label. A seed
-> gives you the same random digits every time, but you cannot ask it for "a 7".
+> The generator is **unconditional**: it does not take a digit label. You can
+> set the random seed, but you cannot request a particular digit.
 > The `reads N` footer on each tile is what the classifier predicts for the
 > finished image — it never feeds back into sampling.
 
@@ -45,9 +45,9 @@ no WebGPU shader-compile cost.
 
 | Option | Steps | Notes |
 | --- | --- | --- |
-| **DDIM · 50** (default) | 50 | Fast deterministic reverse pass. Mean eval-classifier confidence ≈ 0.889. |
-| DDIM · 100 | 100 | Denser timestep spacing; mean confidence ≈ 0.888–0.895. |
-| DDPM · 1000 | 1000 | Original ancestral sampler with fresh seeded noise at every step. Mean confidence ≈ 0.924 (closest to the full model). |
+| **DDIM · 50** (default) | 50 | Fast deterministic reverse pass. |
+| DDIM · 100 | 100 | Finer timestep spacing. |
+| DDPM · 1000 | 1000 | Ancestral sampler with fresh noise except at the final step. |
 
 Both DDIM variants follow the standard deterministic update, with the
 predicted clean image `x̂₀ = (x_t − √(1 − ᾱ_t)·ε) / √ᾱ_t`. `x̂₀` is **not**
@@ -55,10 +55,10 @@ clamped between steps (clamping it mid-trajectory visibly destroys samples);
 only the final output is clamped to `[0, 1]`. DDPM follows Algorithm 2 from
 Ho et al. with zero-based timesteps `999 … 0`; the last step adds no noise.
 
-The same seed, digit count and sampler always reproduce the same pixels and
-labels; changing the digit count only changes how many samples are drawn from
-the same stream (digit #1 is identical for 1 and 9 digits, since the batch never
-mixes samples).
+For repeatability, keep the seed, sampler, digit count and runtime fixed.
+DDPM draws additional noise from one shared random stream at each reverse
+step, so changing batch size can change even the first tile. WebGPU and
+WebAssembly can also produce slightly different floating-point results.
 
 ### Runtime behaviour
 
@@ -87,26 +87,15 @@ mixes samples).
   label footer (`reads 4 · 99.8%`) on a dark canvas, named
   `ddpm-mnist-seed-<seed>-<count>digits.png`.
 
-### Measured speed (RTX 4070 Laptop, Chrome 159)
-
-| Path | 9 digits, DDIM 50 | 9 digits, DDPM 1000 |
-| --- | --- | --- |
-| WebGPU | ≈ 0.7–1.6 s | 7.92 s measured |
-| WASM, single thread | ≈ 6–8.5 s | ≈ 2 min (estimated in UI) |
-
-Sampling times are measured before the classifier pass; labelling a batch takes
-a few milliseconds with the classifier session already loaded. The ETA chips in
-the UI are rough linear estimates from these numbers; the first run includes
-shader/kernel compilation and is a little slower.
-
 ### Model quality
 
-- FID 45.57 ± 0.26 at n = 1000, against a real-vs-real floor of 12.19; uniform
-  noise baseline 413.18. Not comparable to published MNIST FID numbers with
+- Full 1,000-step DDPM evaluation (not the default DDIM preview): FID
+  45.57 ± 0.26 across three sampling seeds, 1,000 images per set.
+  Real-vs-real baseline 12.19. Uniform noise baseline 413.18. Not comparable to published MNIST FID numbers with
   different splits.
 - Eval-classifier confidence 0.927 vs 0.969 for real digits.
 - Digit-label classifier: `MnistCNN` (Conv 32 → pool → Conv 64 → pool → FC 128 →
-  FC 10), 544,522 parameters, 97.85% on the same 2,000 held-out 32×32 MNIST test
+  FC 10), 544,522 parameters, 97.85% on 2,000 held-out 32×32 MNIST test
   images. It only reads finished samples; it has no influence on generation.
 - SimpleUNet: 3 down / 3 up blocks, Conv3×3 · BatchNorm · ReLU, sinusoidal
   timestep embedding → 2-layer MLP → per-block bias, 2,212,481 parameters.
@@ -152,39 +141,11 @@ and runtime workers need HTTP.
 
 ---
 
-## Deploying free, forever-ish
+## Deployment
 
-This site is published from the public repo
-[`rajeev-kumar-se/image-generation-demo`](https://github.com/rajeev-kumar-se/image-generation-demo),
-with GitHub Pages serving `main` from the repository root. To redeploy, push to
-`main`; Pages rebuilds automatically (usually under a minute). `.nojekyll` is
-required so Jekyll does not filter `vendor/`.
+GitHub Pages serves the root of the main branch. Push to main to redeploy.
+The page needs JavaScript and WebAssembly SIMD support. WebGPU is optional.
+Timing estimates vary by device. The first visit also downloads the runtime
+and the model files. Google Fonts has system font fallbacks.
 
-### Why static + GitHub Pages, and not a Python demo host?
-
-| Host | Free? | Sleeps / cold starts? | Catch |
-| --- | --- | --- | --- |
-| **GitHub Pages (this demo)** | Yes, for public repos | **Never** — it is plain static hosting | Soft limits (~100 GB/month bandwidth, 1 GB repo, 1 GB Pages site); not a contractual uptime SLA |
-| Hugging Face Spaces (Gradio/Streamlit) | Yes | **Sleeps after 48 h of inactivity** (restarts on next visit) | Needs a write token; GPU hardware is not free; CPU-only Basic tier is slow for diffusion |
-| Streamlit Community Cloud | Yes | Sleeps after inactivity; community apps can be paused | Python runtime, resource caps, apps need waking |
-| Render / Railway / Fly free tiers | Limited | Free web services spin down or run out of hours | Cold starts of tens of seconds, credit-card verification for some |
-| Vercel / Netlify static | Yes | Never | Similar to Pages; hobby bandwidth caps |
-| Oracle Cloud Always Free VM | "Always free" | No, if you keep the VM patched | Credit card required; you now own an OS, TLS, a reverse proxy and uptime |
-| Cloudflare Pages | Yes | Never | Comparable static hosting; 25 MB per-file limit is fine here |
-
-"Forever" is not something any free tier promises in writing. What static
-hosting on GitHub Pages does give you is the closest practical thing: no server
-process that can sleep, crash or time out, and the whole app is a handful of
-static files that could be re-hosted anywhere static in minutes. If GitHub Pages
-ever became unsuitable, copy this folder to Cloudflare Pages or Netlify without
-changing a line of code.
-
-Other honest caveats:
-
-- GitHub Pages bandwidth is soft-limited (~100 GB/month). A cold first visit
-  costs roughly 18–19 MB, so this is plenty for a demo, not for a viral launch.
-- The site needs JavaScript and a reasonably modern browser (WebGPU, or
-  WebAssembly with SIMD). With neither, the page shows the loading error panel.
-- DNS, GitHub itself and the Google Fonts CDN are third parties outside the
-  app's control; fonts fall back to system serif/sans/mono if the CDN is
-  unreachable.
+[DDPM paper](https://arxiv.org/abs/2006.11239)
