@@ -1091,6 +1091,80 @@ code {
 .receipt-deploy .text-link:hover { color: #ffffff; }
 .receipt-deploy :focus-visible { outline-color: var(--orange); }
 
+/* ───────────────────────────────── charts ────────────────────────────────── */
+
+.chart-group { margin-top: 44px; }
+.chart-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px solid var(--ink);
+}
+.chart-group-head h3 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.chart-group-head p {
+  max-width: 64ch;
+  font-size: 0.8rem;
+  line-height: 1.58;
+  color: #666870;
+}
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.chart-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: 16px;
+  background: var(--card);
+  overflow: hidden;
+}
+.chart-card a {
+  display: block;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  line-height: 0;
+}
+.chart-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: opacity 0.16s ease;
+}
+.chart-card a:hover img,
+.chart-card a:focus-visible img { opacity: 0.86; }
+.chart-card figcaption {
+  padding: 12px 16px 14px;
+  font-size: 0.79rem;
+  line-height: 1.58;
+  color: #5c5e66;
+}
+.chart-card figcaption strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 0.87rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.chart-card.is-wide { grid-column: 1 / -1; }
+.chart-card.is-square {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 100%;
+  max-width: 620px;
+}
+
 /* ───────────────────────────────── footer ───────────────────────────────── */
 
 .site-footer {
@@ -1166,6 +1240,8 @@ code {
   .receipt-grid { grid-template-columns: 1fr; }
   .receipt-deploy { grid-template-columns: 1fr; }
   .receipt-deploy .text-link { grid-column: 1; margin-top: 6px; }
+  .chart-grid { grid-template-columns: 1fr; }
+  .chart-card.is-wide { grid-column: auto; }
   .strip { padding: 18px 14px; }
   .strip-frame { min-width: 64px; }
   .strip-arrow { font-size: 0.9rem; }
@@ -1227,6 +1303,9 @@ code {
   .strip-arrow { display: none; }
   .receipt-card { padding: 20px 18px 18px; }
   .spec-list li { grid-template-columns: 104px minmax(0, 1fr); }
+  .chart-group { margin-top: 34px; }
+  .chart-group-head h3 { font-size: 1.16rem; }
+  .chart-card figcaption { padding: 10px 13px 12px; font-size: 0.76rem; }
 
   .site-footer { margin-top: 64px; }
 }

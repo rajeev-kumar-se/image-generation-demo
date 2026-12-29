@@ -48,6 +48,7 @@
     <nav class="site-nav" aria-label="Primary">
       <a href="#how">How it works</a>
       <a href="#receipts">Evaluation</a>
+      <a href="#charts">Charts</a>
       <a class="nav-ext" href="https://github.com/rajeev-kumar-se/image-generation-demo" target="_blank" rel="noopener">Source <span aria-hidden="true">↗</span></a>
     </nav>
   </header>
@@ -267,13 +268,15 @@
           <h3>What the eval says</h3>
           <dl class="metric-list">
             <div><dt>FID, n = 1000</dt><dd>21.10 <small>± 0.39</small></dd></div>
+            <div><dt>FID, n = 5000</dt><dd>11.54 <small>floor 9.85</small></dd></div>
             <div><dt>KID, n = 1000</dt><dd>0.0085 <small>± 0.0003</small></dd></div>
             <div><dt>Precision / recall</dt><dd>0.477 / 0.503 <small>floor 0.573 / 0.640</small></dd></div>
             <div><dt>Real-vs-real baseline</dt><dd>12.19</dd></div>
             <div><dt>Uniform noise baseline</dt><dd>413.18</dd></div>
             <div><dt>Classifier confidence</dt><dd>0.953 <small>real 0.969</small></dd></div>
+            <div><dt>TSTR accuracy</dt><dd>96.09% <small>real 96.29%</small></dd></div>
           </dl>
-          <p class="receipt-note">FID and KID measure how closely generated images match real images. Lower is better. Scores are mean ± standard deviation across three sampling seeds with 1,000 images per set, using the full 1,000-step DDPM sampler and the deployed 50,000-step EMA checkpoint (training seed 1; the second training seed scores FID 21.62 ± 0.46). They do not measure the default 50-step DDIM preview. Classifier confidence measures certainty, not accuracy.</p>
+          <p class="receipt-note">FID and KID measure how closely generated images match real images. Lower is better. Scores are mean ± standard deviation across three sampling seeds with 1,000 images per set, using the full 1,000-step DDPM sampler and the deployed 50,000-step EMA checkpoint (training seed 1). They do not measure the default 50-step DDIM preview. Classifier confidence measures certainty, not accuracy. <a href="#charts">All 17 charts &amp; diagnostics ↓</a></p>
         </article>
 
         <article class="receipt-card receipt-specs">
@@ -284,7 +287,7 @@
             <li><span>Blocks</span><strong>Conv3×3 · BatchNorm · ReLU</strong></li>
             <li><span>Time conditioning</span><strong>Sinusoidal → 2-layer MLP → per-block bias</strong></li>
             <li><span>Diffusion</span><strong>T = 1000 · linear β 1e-4 → 0.02 · ε-MSE</strong></li>
-            <li><span>Training</span><strong>2 seeds × 50,000 steps · batch 256 · cosine 3e-4 → 1e-5 · EMA 0.9999 · 74.5–74.7 min/seed (T4)</strong></li>
+            <li><span>Training</span><strong>50,000 steps · batch 256 · 500-step warmup + cosine 3e-4 → 1e-5 · EMA 0.9999 · 74.5 min (T4)</strong></li>
           </ul>
           <p class="receipt-note">No attention, no residuals, no class conditioning. Training images were resized from 28×28 to 32×32 using nearest-neighbor interpolation. The model generates 32×32 images directly.</p>
         </article>
@@ -295,6 +298,166 @@
           <p>There is no backend, container or GPU to keep warm. The U-Net is exported to ONNX and runs through ONNX Runtime Web: WebGPU when available, with WebAssembly as a fallback. GitHub Pages serves the app, runtime and model files.</p>
           <a class="text-link" href="https://github.com/rajeev-kumar-se/image-generation-demo" target="_blank" rel="noopener">View the deployment source <span aria-hidden="true">↗</span></a>
         </aside>
+      </div>
+    </section>
+
+    <!-- ─────────────────────────────── charts ──────────────────────────── -->
+    <section class="section charts" id="charts" aria-labelledby="charts-title">
+      <div class="section-head">
+        <p class="kicker">Training telemetry &amp; diagnostics</p>
+        <h2 id="charts-title">Every chart behind the run.</h2>
+        <p class="section-lede">Seventeen charts generated from the tracked evaluation artifacts for the deployed 50,000-step EMA model: training telemetry, metric progression against the real-vs-real floor, failure-mode checks, sample grids and the forward noise schedule. Click any chart to open it full size.</p>
+      </div>
+
+      <div class="chart-group">
+        <div class="chart-group-head">
+          <h3>Training telemetry</h3>
+          <p>Loss, learning rate, throughput and the gap between training loss and sample quality across the 50,000-step run.</p>
+        </div>
+        <div class="chart-grid">
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/01-training-loss.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/01-training-loss.png" width="1155" height="727" loading="lazy" decoding="async" alt="Line chart of 100-step mean epsilon-MSE training loss on a log scale over 50,000 steps, falling from 0.780 to 0.0124, with dashed markers at 10k, 25k and 50k steps.">
+            </a>
+            <figcaption><strong>Training loss</strong> 100-step mean ε-MSE on a log scale falls from 0.780 to 0.0124 over 50,000 steps.</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/02-learning-rate.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/02-learning-rate.png" width="1140" height="727" loading="lazy" decoding="async" alt="Learning-rate schedule: a 500-step linear warmup to 3e-4 followed by cosine decay to 1e-5 at step 50,000, with an inset zooming in on the first 2,000 steps.">
+            </a>
+            <figcaption><strong>Learning-rate schedule</strong> 500-step warmup to 3×10⁻⁴, then cosine decay to 1×10⁻⁵ at step 50,000.</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/03-training-throughput.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/03-training-throughput.png" width="1140" height="727" loading="lazy" decoding="async" alt="Throughput chart on one Tesla T4: per-block and cumulative seconds per 100 training steps stay flat near 8.9 seconds, with total wall-clock 74.5 minutes at 11.19 steps per second.">
+            </a>
+            <figcaption><strong>Throughput on one T4</strong> ~11.2 steps/s throughout: ~8.9 s per 100 steps, 74.5 min wall-clock.</figcaption>
+          </figure>
+
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/04-loss-vs-fid.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/04-loss-vs-fid.png" width="1525" height="695" loading="lazy" decoding="async" alt="Two-panel chart across 10k, 25k and 50k steps: left, training loss falls 21 percent from 0.0157 to 0.0124; right, FID at n=1,000 falls 74 percent from 82.3 to 21.1 against a 12.19 real-vs-real floor.">
+            </a>
+            <figcaption><strong>Loss vs FID</strong> Between 10k and 50k, training loss falls 21% while FID falls 74% — training loss alone is not a quality metric.</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="chart-group">
+        <div class="chart-group-head">
+          <h3>Quality progression &amp; the floor</h3>
+          <p>EMA checkpoints at 10k, 25k and 50k steps, and why every metric is read against a matched real-vs-real floor.</p>
+        </div>
+        <div class="chart-grid">
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/05-fid-progression.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/05-fid-progression.png" width="1121" height="727" loading="lazy" decoding="async" alt="FID at n=1,000 across 10k, 25k and 50k EMA checkpoints: 82.25, 33.35 and 21.10, with error bars and individual sampling-seed points, above a dashed real-vs-real floor at 12.19.">
+            </a>
+            <figcaption><strong>FID progression</strong> 82.25 ± 0.71 → 33.35 ± 0.52 → 21.10 ± 0.39 across three sampling seeds at n=1,000, against a 12.19 real-vs-real floor.</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/06-kid-progression.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/06-kid-progression.png" width="1140" height="727" loading="lazy" decoding="async" alt="KID at n=1,000 across 10k, 25k and 50k EMA checkpoints: 0.09058, 0.02493 and 0.00855, with error bars and individual sampling-seed points, above a real-vs-real floor near zero.">
+            </a>
+            <figcaption><strong>KID progression</strong> Unbiased KID falls from 0.09058 to 0.00855 at n=1,000; the real-vs-real floor is −0.0001.</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/07-fid-vs-n.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/07-fid-vs-n.png" width="1121" height="727" loading="lazy" decoding="async" alt="FID versus sample count n on a log scale for n=100, 250, 500, 1,000 and 5,000: the model curve falls from 62.3 to 11.5 while the real-vs-real floor falls from 53.6 to 9.85, staying below the model at every n.">
+            </a>
+            <figcaption><strong>FID vs sample count</strong> FID is biased at small n: both the model and the floor drop as n grows (seed-1 primary sample 20.84 → 11.54 from n=1,000 to n=5,000). Uniform noise at n=1,000 scores 413.18, off scale.</figcaption>
+          </figure>
+
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/08-precision-recall.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/08-precision-recall.png" width="1468" height="713" loading="lazy" decoding="async" alt="Bar charts of precision and recall at n=1,000 and n=5,000, comparing the model (0.477 and 0.503 at n=1,000; 0.375 and 0.397 at n=5,000) with the real-vs-real floor (0.573 and 0.640; 0.549 and 0.411).">
+            </a>
+            <figcaption><strong>Precision / recall</strong> 0.477 / 0.503 at n=1,000 and 0.375 / 0.397 at n=5,000, against real-vs-real floors of 0.573 / 0.640 and 0.549 / 0.411 — closer than the 10k baseline, still below the floor.</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="chart-group">
+        <div class="chart-group-head">
+          <h3>Failure modes &amp; validation</h3>
+          <p>Class balance, classifier confidence, memorization, C2ST and train-on-synthetic-test-on-real.</p>
+        </div>
+        <div class="chart-grid">
+          <figure class="chart-card">
+            <a href="./assets/charts/09-digit-histogram.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/09-digit-histogram.png" width="1121" height="727" loading="lazy" decoding="async" alt="Grouped bar chart of predicted digit share for real MNIST test images and generated images across digits 0 to 9; all ten digits are present, with digit 1 at 11.6 percent generated versus 12.7 percent real and total variation distance 0.062.">
+            </a>
+            <figcaption><strong>Digit balance</strong> All ten digits appear (8.0–11.6% each); 1s are 11.6% vs 12.7% real. Total-variation distance 0.062 at n=1,000 (0.039 at n=5,000).</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/10-classifier-confidence.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/10-classifier-confidence.png" width="1121" height="727" loading="lazy" decoding="async" alt="Histogram of classifier confidence in 0.05 bins from 0.5 to 1.0 for real and generated images, both concentrated near 1.0; mean confidence is 0.953 for generated versus 0.969 for real, and 86.4 versus 91.2 percent score at least 0.9.">
+            </a>
+            <figcaption><strong>Classifier confidence</strong> Mean max-softmax confidence 0.953 vs 0.969 real; 86.4% of generated images (vs 91.2% real) score ≥ 0.9.</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/11-nearest-neighbor.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/11-nearest-neighbor.png" width="1140" height="727" loading="lazy" decoding="async" alt="Overlaid histograms of L2 distance to the nearest training image for real test images and generated images, nearly identical distributions; median 5.04 for generated versus 5.01 for real, minimum 1.20 versus 1.28.">
+            </a>
+            <figcaption><strong>Memorization check</strong> No copies: median L2 distance to the nearest training image is 5.04 vs 5.01 for real test images (min 1.20 vs 1.28).</figcaption>
+          </figure>
+
+          <figure class="chart-card">
+            <a href="./assets/charts/13-c2st.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/13-c2st.png" width="1134" height="722" loading="lazy" decoding="async" alt="Strip plot of C2ST binary classifier accuracy: real versus generated at 99.28, 74.74 and 65.14 percent (mean 79.7 percent) and real versus real control at about 73.4 to 74.2 percent (mean 73.7 percent), with a 50 percent chance line.">
+            </a>
+            <figcaption><strong>C2ST is inconclusive</strong> Real-vs-generated 79.72% ± 14.38 vs a 73.73% ± 0.34 real-vs-real control. Because the control is not 50%, the test separates dataset halves as well as realism; treat it as a sanity check only.</figcaption>
+          </figure>
+
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/12-tstr.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/12-tstr.png" width="1313" height="723" loading="lazy" decoding="async" alt="Dot plot of accuracy on 10,000 real MNIST test images: TSTR, a CNN trained on 5,000 generated digits, reaches 96.09 percent; an equal-budget CNN trained on 5,000 real digits reaches 96.29 percent; a pretrained classifier on the full 60,000 MNIST reaches 98.27 percent.">
+            </a>
+            <figcaption><strong>TSTR</strong> A CNN trained on 5,000 pseudo-labelled generated digits reaches 96.09% ± 0.07 on real test images, matching 96.29% ± 0.12 for the equal-budget real baseline (98.27% with the full 60k pretrained classifier).</figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="chart-group">
+        <div class="chart-group-head">
+          <h3>Samples &amp; forward process</h3>
+          <p>How the samples changed with training, the final grids, and the linear noising schedule the network is trained to invert.</p>
+        </div>
+        <div class="chart-grid">
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/14-sample-progression.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/14-sample-progression.png" width="1632" height="492" loading="lazy" decoding="async" alt="Three rows of twelve generated digits from the same starting noise at 10k, 25k and 50k EMA checkpoints, with FID 82.3, 33.4 and 21.1; digits sharpen and stray strokes disappear across rows.">
+            </a>
+            <figcaption><strong>Sample progression</strong> The same 12 noise seeds sampled with the 10k, 25k and 50k EMA checkpoints (FID 82.3 → 33.4 → 21.1 at n=1,000).</figcaption>
+          </figure>
+
+          <figure class="chart-card is-square">
+            <a href="./assets/charts/15-sample-grid.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/15-sample-grid.png" width="1107" height="1107" loading="lazy" decoding="async" alt="An 8 by 8 grid of 64 generated MNIST-style digits on a dark background from the deployed 50k EMA model, with all ten digit classes visible.">
+            </a>
+            <figcaption><strong>64 generated samples</strong> Drawn with the full 1,000-step ancestral DDPM sampler from the deployed 50k EMA model.</figcaption>
+          </figure>
+
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/16-real-vs-generated.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/16-real-vs-generated.png" width="1632" height="330" loading="lazy" decoding="async" alt="Two rows of twelve 32 by 32 digits on a dark background: top row real MNIST test images resized to 32 by 32; bottom row generated samples from the model.">
+            </a>
+            <figcaption><strong>Real vs generated</strong> Top row: real MNIST test digits resized to 32×32. Bottom row: samples from the deployed 50k EMA model.</figcaption>
+          </figure>
+
+          <figure class="chart-card is-wide">
+            <a href="./assets/charts/17-noise-schedule.png" target="_blank" rel="noopener">
+              <img src="./assets/charts/17-noise-schedule.png" width="1493" height="628" loading="lazy" decoding="async" alt="Two-panel forward-process chart: left, linear beta schedule rising from 1e-4 to 0.02 over 1,000 timesteps; right, signal coefficient square-root alpha-bar falling from 1 to 0.006 while noise coefficient square-root 1 minus alpha-bar rises to 1.">
+            </a>
+            <figcaption><strong>Forward noising schedule</strong> Linear β_t from 1×10⁻⁴ to 0.02 over T = 1,000 steps: the signal √ᾱ_t vanishes to 0.006 while the noise √(1−ᾱ_t) rises to 1.</figcaption>
+          </figure>
+        </div>
       </div>
     </section>
   </main>
