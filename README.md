@@ -3,7 +3,8 @@
 **Live:** https://rajeev-kumar-se.github.io/image-generation-demo/
 
 A 2.21M-parameter denoising diffusion model (`SimpleUNet`, trained from scratch on
-MNIST for 10,000 steps) running **entirely in the browser**. Enter a seed, pick a
+MNIST for 50,000 steps across two seeds; the deployed export is the seed-1 EMA
+checkpoint) running **entirely in the browser**. Enter a seed, pick a
 sampler, and watch pure Gaussian noise turn into handwritten digits. A separate
 0.54M-parameter MNIST CNN then reads each finished 32×32 sample and labels it
 with a digit and a confidence.
@@ -24,7 +25,7 @@ visitor's machine through [ONNX Runtime Web](https://onnxruntime.ai/docs/tutoria
 
 | Piece | Where it comes from |
 | --- | --- |
-| Noise predictor `ε_θ(x_t, t)` | `model/ddpm_unet.onnx` (8.85 MB, ONNX opset 17, dynamic batch) |
+| Noise predictor `ε_θ(x_t, t)` | `model/ddpm_unet.onnx` (8.85 MB, ONNX opset 17, dynamic batch; exported from the seed-1 50k-step EMA checkpoint) |
 | Digit-label classifier | `model/mnist_classifier.onnx` (2.18 MB, 544,522-param MNIST CNN, 97.85% on 2,000 held-out images) |
 | Linear β schedule (T = 1000, 1e-4 → 0.02) | computed in `app.js` |
 | Reverse samplers (DDIM 50, DDIM 100, DDPM 1000) | `app.js` |
@@ -45,9 +46,12 @@ no WebGPU shader-compile cost.
 
 | Option | Steps | Notes |
 | --- | --- | --- |
-| **DDIM · 50** (default) | 50 | Fast deterministic reverse pass. |
-| DDIM · 100 | 100 | Finer timestep spacing. |
-| DDPM · 1000 | 1000 | Ancestral sampler with fresh noise except at the final step. |
+| **DDIM · 50** (default) | 50 | Fast deterministic reverse pass. Mean eval-classifier confidence ≈ 0.915. |
+| DDIM · 100 | 100 | Finer timestep spacing. Mean confidence ≈ 0.914. |
+| DDPM · 1000 | 1000 | Ancestral sampler with fresh noise except at the final step. Mean confidence ≈ 0.941 (FID uses this sampler). |
+
+Confidence means are over 100 samples per sampler using a Python mirror of
+`app.js`'s schedules and the eval classifier.
 
 Both DDIM variants follow the standard deterministic update, with the
 predicted clean image `x̂₀ = (x_t − √(1 − ᾱ_t)·ε) / √ᾱ_t`. `x̂₀` is **not**
@@ -89,19 +93,41 @@ WebAssembly can also produce slightly different floating-point results.
 
 ### Model quality
 
-- Full 1,000-step DDPM evaluation (not the default DDIM preview): FID
-  45.57 ± 0.26 across three sampling seeds, 1,000 images per set.
-  Real-vs-real baseline 12.19. Uniform noise baseline 413.18. Not comparable to published MNIST FID numbers with
-  different splits.
-- Eval-classifier confidence 0.927 vs 0.969 for real digits.
+Evaluated on the deployed checkpoint (`checkpoints/long/seed1_ema_step50000.pt`,
+EMA weights) and cross-checked with a second training seed
+(`seed0_ema_step50000.pt`):
+
+- Full 1,000-step DDPM evaluation (not the default DDIM preview): **FID 21.10 ± 0.39**
+  at n = 1000 across three sampling seeds (seed-0 model: 21.62 ± 0.46; six-run mean
+  across both seeds 21.36 ± 0.49). Real-vs-real baseline 12.19. Uniform noise baseline 413.18. At
+  n = 5000: FID 11.54 (floor 9.85; two-seed mean 11.77). Not comparable to published
+  MNIST FID numbers with different splits.
+- **KID** 0.0085 ± 0.0003 at n = 1000 (two-seed mean 0.0087; floor −0.0001).
+- **Precision / recall** 0.477 / 0.503 at n = 1000 against a 0.573 / 0.640 real-data
+  floor (two-seed mean 0.468 / 0.507; the earlier 10k-step model scored 0.113 / 0.135).
+- Digit-histogram **TV distance** 0.062 at n = 1000 and 0.039 at n = 5000
+  (two-seed mean 0.065 / 0.035); all ten digits are generated at 8.0–11.6% each
+  (1s: 11.6% vs 12.7% real).
+- Eval-classifier confidence 0.953 vs 0.969 for real digits.
+- **TSTR** (CNN trained on 5,000 pseudo-labelled generated digits, tested on real
+  MNIST): 96.09% vs 96.29% for an equal-budget real baseline and 98.27% for the
+  60k-image pretrained classifier (two-seed mean 95.98%).
+- **C2ST** (real-vs-fake classifier, 15 epochs, 2,500/2,500 train/test): two-seed
+  mean 73.7% ± 12.6% across 6 runs vs 73.7% ± 0.3% for the real-vs-real control;
+  high run-to-run variance (62.4–99.3%), so treat it as a sanity check, not a
+  headline.
+- **Memorization check**: nearest-neighbour L2 to the 60k training set has median
+  5.04 vs 5.01 for real test images (min 1.20 vs real min 1.28) — no copies.
 - Digit-label classifier: `MnistCNN` (Conv 32 → pool → Conv 64 → pool → FC 128 →
   FC 10), 544,522 parameters, 97.85% on 2,000 held-out 32×32 MNIST test
   images. It only reads finished samples; it has no influence on generation.
 - SimpleUNet: 3 down / 3 up blocks, Conv3×3 · BatchNorm · ReLU, sinusoidal
   timestep embedding → 2-layer MLP → per-block bias, 2,212,481 parameters.
-- Training: 10,000 steps · batch 256 · Adam 3e-4 · 11.4 minutes · ε-MSE.
-- The trajectory strip's final frame (a seed-1234 DDPM sample) is read as a 2
-  by the classifier at 99% confidence.
+- Training: 2 seeds × 50,000 steps · batch 256 · 500-step warmup + cosine Adam
+  3e-4 → 1e-5 · EMA 0.9999 · ε-MSE · 74.7 and 74.5 min per seed on a Kaggle
+  Tesla T4. The earlier 10k-step model scored FID 45.57 ± 0.26.
+- The trajectory strip's final frame (a seed-1234 DDPM sample) is read as a 3
+  by the classifier at 99.99% confidence.
 
 ---
 

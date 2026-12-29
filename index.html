@@ -70,11 +70,11 @@
           </div>
           <div class="stat">
             <dt>Training steps</dt>
-            <dd>10<small>k</small></dd>
+            <dd>50<small>k</small></dd>
           </div>
           <div class="stat">
             <dt>DDPM FID · n=1000</dt>
-            <dd>45.57<small>±0.26</small></dd>
+            <dd>21.10<small>±0.39</small></dd>
           </div>
           <div class="stat">
             <dt>Inference</dt>
@@ -239,7 +239,7 @@
             <p class="kicker">One real trajectory</p>
             <h3>Watching the U-Net make up its mind</h3>
           </div>
-          <p class="strip-note">Recorded from <code>checkpoints/simple_unet_100.pt</code></p>
+          <p class="strip-note">Recorded from <code>checkpoints/long/seed1_ema_step50000.pt</code></p>
         </figcaption>
         <div class="strip" role="img" aria-label="A DDPM trajectory: the model's clean-image guesses at timesteps 999, 750, 500 and 250 sharpen from speckle into a digit, followed by the final sampled digit at timestep 0">
           <div class="strip-frame"><img src="./assets/strip-t999.png" width="32" height="32" alt="Speckled clean-image guess at timestep 999"><span>t = 999</span></div>
@@ -252,7 +252,7 @@
           <div class="strip-arrow" aria-hidden="true">→</div>
           <div class="strip-frame strip-final"><img src="./assets/strip-t0.png" width="32" height="32" alt="Final sampled digit after the last denoising step"><span>t = 0</span></div>
         </div>
-        <p class="strip-caption">Frames at t = 999, 750, 500 and 250 are the denoiser’s clean-image guess, computed as <code>x̂<sub>0</sub> = (x<sub>t</sub> − √(1 − ᾱ<sub>t</sub>) · ε<sub>θ</sub>(x<sub>t</sub>, t)) / √ᾱ<sub>t</sub></code> and clamped to [0, 1] for display. All four come from one ancestral DDPM pass; the last frame is the digit actually sampled once t reaches 0 — the classifier reads it as a <strong>2</strong> (99% confidence).</p>
+        <p class="strip-caption">Frames at t = 999, 750, 500 and 250 are the denoiser’s clean-image guess, computed as <code>x̂<sub>0</sub> = (x<sub>t</sub> − √(1 − ᾱ<sub>t</sub>) · ε<sub>θ</sub>(x<sub>t</sub>, t)) / √ᾱ<sub>t</sub></code> and clamped to [0, 1] for display. All four come from one ancestral DDPM pass; the last frame is the digit actually sampled once t reaches 0 — the classifier reads it as a <strong>3</strong> (99.99% confidence).</p>
       </figure>
     </section>
 
@@ -266,12 +266,14 @@
         <article class="receipt-card receipt-numbers">
           <h3>What the eval says</h3>
           <dl class="metric-list">
-            <div><dt>FID, n = 1000</dt><dd>45.57 <small>± 0.26</small></dd></div>
+            <div><dt>FID, n = 1000</dt><dd>21.10 <small>± 0.39</small></dd></div>
+            <div><dt>KID, n = 1000</dt><dd>0.0085 <small>± 0.0003</small></dd></div>
+            <div><dt>Precision / recall</dt><dd>0.477 / 0.503 <small>floor 0.573 / 0.640</small></dd></div>
             <div><dt>Real-vs-real baseline</dt><dd>12.19</dd></div>
             <div><dt>Uniform noise baseline</dt><dd>413.18</dd></div>
-            <div><dt>Classifier confidence</dt><dd>0.927 <small>real 0.969</small></dd></div>
+            <div><dt>Classifier confidence</dt><dd>0.953 <small>real 0.969</small></dd></div>
           </dl>
-          <p class="receipt-note">FID measures how closely generated images match real images. Lower is better. The score is the mean ± standard deviation across three sampling seeds with 1,000 images per set, using the full 1,000-step DDPM sampler. It does not measure the default 50-step DDIM preview. Classifier confidence measures certainty, not accuracy.</p>
+          <p class="receipt-note">FID and KID measure how closely generated images match real images. Lower is better. Scores are mean ± standard deviation across three sampling seeds with 1,000 images per set, using the full 1,000-step DDPM sampler and the deployed 50,000-step EMA checkpoint (training seed 1; the second training seed scores FID 21.62 ± 0.46). They do not measure the default 50-step DDIM preview. Classifier confidence measures certainty, not accuracy.</p>
         </article>
 
         <article class="receipt-card receipt-specs">
@@ -282,7 +284,7 @@
             <li><span>Blocks</span><strong>Conv3×3 · BatchNorm · ReLU</strong></li>
             <li><span>Time conditioning</span><strong>Sinusoidal → 2-layer MLP → per-block bias</strong></li>
             <li><span>Diffusion</span><strong>T = 1000 · linear β 1e-4 → 0.02 · ε-MSE</strong></li>
-            <li><span>Training</span><strong>10,000 steps · batch 256 · Adam 3e-4 · 11.4 min</strong></li>
+            <li><span>Training</span><strong>2 seeds × 50,000 steps · batch 256 · cosine 3e-4 → 1e-5 · EMA 0.9999 · 74.5–74.7 min/seed (T4)</strong></li>
           </ul>
           <p class="receipt-note">No attention, no residuals, no class conditioning. Training images were resized from 28×28 to 32×32 using nearest-neighbor interpolation. The model generates 32×32 images directly.</p>
         </article>
