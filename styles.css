@@ -1081,6 +1081,65 @@ code {
   white-space: normal;
 }
 
+/* architecture */
+
+.arch-card {
+  --bar: #b9d3ec;
+  --barline: #3f6f9f;
+  --skipfill: #fffdf7;
+  --ablue: #2447ff;
+  --ared: #b3261e;
+  --agreen: #128a4e;
+  --agray: #7c828c;
+  --ateal: #0b7285;
+  --apurple: #6b3fa0;
+  --tpanel: #f6effc;
+  --tpanelline: #e3d7f2;
+  margin-top: 28px;
+  padding: 24px 26px 26px;
+  border: 1.5px solid var(--ink);
+  border-radius: 18px;
+  background: var(--card);
+}
+.arch-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+}
+.arch-head h3 {
+  margin-top: 6px;
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.arch-note { font-family: var(--mono); font-size: 0.62rem; color: var(--muted-2); }
+.arch-note code { font-size: 0.94em; }
+.arch-canvas {
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fffdf7;
+  overflow-x: auto;
+}
+.arch-canvas svg {
+  width: 100%;
+  min-width: 680px;
+  height: auto;
+  display: block;
+}
+.arch-caption {
+  margin-top: 14px;
+  max-width: 94ch;
+  font-size: 0.79rem;
+  line-height: 1.65;
+  color: #666870;
+}
+.arch-caption strong { color: var(--ink); font-weight: 600; }
+.arch-caption code { font-size: 0.94em; }
+
 /* receipts */
 
 .receipt-grid {
@@ -1396,6 +1455,8 @@ code {
   .strip-frame { min-width: 56px; gap: 6px; }
   .strip-frame span { font-size: 0.54rem; }
   .strip-arrow { display: none; }
+  .arch-card { padding: 18px 16px; }
+  .arch-head h3 { font-size: 1.2rem; }
   .receipt-card { padding: 20px 18px 18px; }
   .spec-list li { grid-template-columns: 104px minmax(0, 1fr); }
   .chart-group { margin-top: 34px; }
