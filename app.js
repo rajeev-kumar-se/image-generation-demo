@@ -14,6 +14,11 @@
   const SIDE = 32;
   const PIXELS = SIDE * SIDE;
   const MAX_SEED = 999_999_999;
+  const TARGET_MAX = 8;
+  const TARGET_MIN_CONFIDENCE = 0.99;
+  const TARGET_STRIP_GAP = 3;
+  const TARGET_STRIP_PAD = 4;
+  const TARGET_VIEW_SCALE = 9;
   const MODEL_URL = "./model/ddpm_unet.onnx";
   const CLASSIFIER_URL = "./model/mnist_classifier.onnx";
   const ORT_DIR = new URL("./vendor/ort/", document.baseURI).href;
@@ -98,8 +103,8 @@
     form: $("controls-form"),
     seed: $("seed"),
     randomSeed: $("random-seed"),
-    countRow: $("count-row"),
-    countBtns: Array.from(document.querySelectorAll(".count-btn")),
+    target: $("target"),
+    targetHint: $("target-hint"),
     samplerInputs: Array.from(document.querySelectorAll('input[name="sampler"]')),
     etas: Array.from(document.querySelectorAll("[data-eta]")),
     etaBasis: $("eta-basis"),
@@ -108,8 +113,16 @@
     runtimeDot: $("runtime-dot"),
     runtimeStatus: $("runtime-status"),
     badgeSeed: $("badge-seed"),
+    badgeTarget: $("badge-target"),
     badgeSampler: $("badge-sampler"),
+    stageDim: $("stage-dim"),
     grid: $("digit-grid"),
+    targetStage: $("target-stage"),
+    targetFrame: $("target-frame"),
+    targetCanvas: $("target-canvas"),
+    targetEmpty: $("target-empty"),
+    targetChips: $("target-chips"),
+    targetMeta: $("target-meta"),
     overlay: $("stage-overlay"),
     overlayTitle: $("overlay-title"),
     overlaySub: $("overlay-sub"),
@@ -128,10 +141,14 @@
     generating: false,
     count: 9,
     sampler: "ddim50",
+    target: "",
     tiles: [],
+    stripChips: [],
     lastDigits: null,
     lastLabels: null,
     lastMeta: null,
+    lastMode: "grid",
+    lastStrip: null,
   };
 
   // ── canvas grid ──────────────────────────────────────────────────────────
@@ -211,6 +228,172 @@
     }
   }
 
+  // ── target strip helpers ─────────────────────────────────────────────────
+  function readTargetInput() {
+    return els.target.value.replace(/\D+/g, "").slice(0, TARGET_MAX);
+  }
+
+  function paintCanvas(canvas, width, height, pixels) {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(width, height);
+    const out = image.data;
+    for (let i = 0; i < width * height; i++) {
+      let value = pixels[i];
+      if (value < 0) value = 0;
+      else if (value > 1) value = 1;
+      const gray = (value * 255 + 0.5) | 0;
+      const j = i << 2;
+      out[j] = gray;
+      out[j + 1] = gray;
+      out[j + 2] = gray;
+      out[j + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  function cropBounds(data) {
+    let minX = SIDE;
+    let minY = SIDE;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < SIDE; y++) {
+      for (let x = 0; x < SIDE; x++) {
+        if (data[y * SIDE + x] > 0.12) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return { x0: 0, y0: 0, w: SIDE, h: SIDE };
+    const x0 = Math.max(0, minX - 1);
+    const y0 = Math.max(0, minY - 1);
+    const x1 = Math.min(SIDE - 1, maxX + 1);
+    const y1 = Math.min(SIDE - 1, maxY + 1);
+    return { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+
+  // Crop each 32x32 sample to its ink bounds, align on a shared baseline and
+  // join into one strip with a small fixed gap.
+  function composeStrip(dataList) {
+    const H = SIDE;
+    const crops = dataList.map((data) => ({ data, ...cropBounds(data) }));
+    const width = TARGET_STRIP_PAD * 2
+      + crops.reduce((sum, crop) => sum + crop.w, 0)
+      + TARGET_STRIP_GAP * Math.max(0, crops.length - 1);
+    const pixels = new Float32Array(width * H);
+    let cursor = TARGET_STRIP_PAD;
+    for (const crop of crops) {
+      const top = Math.max(0, H - 2 - crop.h);
+      for (let yy = 0; yy < crop.h && top + yy < H; yy++) {
+        const srcRow = (crop.y0 + yy) * SIDE + crop.x0;
+        const dstRow = (top + yy) * width + cursor;
+        for (let xx = 0; xx < crop.w; xx++) {
+          pixels[dstRow + xx] = crop.data[srcRow + xx];
+        }
+      }
+      cursor += crop.w + TARGET_STRIP_GAP;
+    }
+    return { width, height: H, pixels };
+  }
+
+  function targetConfig(backend, target) {
+    let maxRepeat = 1;
+    const counts = new Array(10).fill(0);
+    for (const ch of target) {
+      const digit = ch.charCodeAt(0) - 48;
+      counts[digit] += 1;
+      if (counts[digit] > maxRepeat) maxRepeat = counts[digit];
+    }
+    if (backend === "webgpu") {
+      return { batch: 32, maxBatches: Math.min(8, Math.max(4, Math.ceil(maxRepeat / 2) + 2)) };
+    }
+    return { batch: 8, maxBatches: Math.min(16, Math.max(8, maxRepeat * 2 + 4)) };
+  }
+
+  function setStageMode(mode) {
+    const targetMode = mode === "target";
+    els.targetStage.hidden = !targetMode;
+    els.grid.hidden = targetMode;
+    els.stageDim.textContent = targetMode ? "joined strip" : "32 × 32 px";
+  }
+
+  function buildTargetChips(target) {
+    els.targetChips.innerHTML = "";
+    state.stripChips = [];
+    for (const ch of target) {
+      const chip = document.createElement("span");
+      chip.className = "target-chip is-pending";
+      const digit = document.createElement("span");
+      digit.className = "target-chip-digit";
+      digit.textContent = ch;
+      const conf = document.createElement("span");
+      conf.className = "target-chip-conf";
+      conf.textContent = "…";
+      chip.append(digit, conf);
+      els.targetChips.append(chip);
+      state.stripChips.push({ chip, conf });
+    }
+  }
+
+  function updateTargetChips(selection) {
+    selection.forEach((entry, index) => {
+      const slot = state.stripChips[index];
+      if (!slot) return;
+      if (entry) {
+        slot.chip.classList.remove("is-pending", "is-missing");
+        slot.chip.classList.add("is-found");
+        slot.conf.textContent = formatConfidence(entry.confidence);
+      } else {
+        slot.chip.classList.remove("is-found", "is-missing");
+        slot.chip.classList.add("is-pending");
+        slot.conf.textContent = "…";
+      }
+    });
+  }
+
+  function prepareTargetStage(target, searching = false) {
+    setStageMode("target");
+    els.targetStage.classList.remove("has-image", "is-missing");
+    els.targetCanvas.width = 1;
+    els.targetCanvas.height = SIDE;
+    els.targetCanvas.style.width = "";
+    els.targetCanvas.setAttribute("aria-label", `Requested digit strip for ${target}`);
+    const spaced = target.split("").join(" · ");
+    els.targetEmpty.textContent = searching
+      ? `Sampling candidates for ${spaced}…`
+      : `Press Generate to draw ${spaced}`;
+    buildTargetChips(target);
+    els.targetMeta.textContent = "";
+  }
+
+  function selectTargetEntries(target, pools) {
+    const used = new Array(10).fill(0);
+    return Array.from(target, (ch) => {
+      const digit = ch.charCodeAt(0) - 48;
+      const entry = pools[digit][used[digit]];
+      used[digit] += 1;
+      return entry || null;
+    });
+  }
+
+  function showTargetResult(strip) {
+    const composed = composeStrip(strip.dataList);
+    paintCanvas(els.targetCanvas, composed.width, composed.height, composed.pixels);
+    els.targetCanvas.style.width = `min(100%, ${composed.width * TARGET_VIEW_SCALE}px)`;
+    els.targetStage.classList.add("has-image");
+    els.targetStage.classList.remove("is-missing");
+    const reads = strip.labels.map((label) => label.digit).join(", ");
+    const confs = strip.labels.map((label) => formatConfidence(label.confidence)).join(", ");
+    els.targetCanvas.setAttribute("aria-label", `Generated digit strip for seed ${strip.seed}: requested ${strip.target}; classifier reads ${reads} with confidences ${confs}`);
+    updateTargetChips(strip.dataList.map((data, index) => ({ data, confidence: strip.labels[index].confidence })));
+    const lowest = Math.min(...strip.labels.map((label) => label.confidence));
+    els.targetMeta.textContent = `Selected from ${strip.candidates} candidate${strip.candidates === 1 ? "" : "s"} · lowest confidence ${formatConfidence(lowest)}`;
+  }
+
   // ── UI helpers ───────────────────────────────────────────────────────────
   const backendName = (backend) => (backend === "webgpu" ? "WebGPU" : "CPU · WASM");
 
@@ -258,28 +441,37 @@
   function updateBadges(seed, samplerId) {
     els.badgeSeed.textContent = `seed ${seed ?? "—"}`;
     els.badgeSampler.textContent = SAMPLERS[samplerId].short;
+    const activeTarget = state.target || "";
+    els.badgeTarget.hidden = !activeTarget;
+    if (activeTarget) els.badgeTarget.textContent = `target ${activeTarget}`;
   }
 
   function setControlsDisabled(disabled) {
     els.seed.disabled = disabled;
     els.randomSeed.disabled = disabled;
-    els.countBtns.forEach((btn) => { btn.disabled = disabled; });
+    els.target.disabled = disabled;
     els.samplerInputs.forEach((input) => { input.disabled = disabled; });
   }
 
   function syncGenerateButton() {
     const busy = state.generating;
     const la = state.loading;
+    const targetMode = Boolean(state.target);
     els.generate.disabled = la || busy || !state.session;
     els.generate.classList.toggle("is-generating", busy);
     if (la) els.generateLabel.textContent = "Loading model…";
-    else if (busy) els.generateLabel.textContent = "Denoising…";
+    else if (busy) els.generateLabel.textContent = targetMode ? "Matching digits…" : "Denoising…";
     else if (!state.session) els.generateLabel.textContent = "Model unavailable";
-    else els.generateLabel.textContent = "Generate digits";
+    else els.generateLabel.textContent = targetMode ? "Generate strip" : "Generate digits";
+  }
+
+  function hasDownloadableResult() {
+    if (state.lastMode === "target") return Boolean(state.lastStrip);
+    return Boolean(state.lastDigits);
   }
 
   function updateDownloadButton() {
-    els.download.disabled = state.generating || !state.lastDigits;
+    els.download.disabled = state.generating || !hasDownloadableResult();
   }
 
   function readyStatusText() {
@@ -295,8 +487,9 @@
     const sampler = SAMPLERS[samplerId];
     const steps = sampler.kind === "ddim" ? ddimSequence(sampler.steps).length : T;
     // Rough per-step cost from local measurements (batch N, one forward each).
-    const perStep = backend === "webgpu" ? 0.004 + 0.00032 * n : 0.004 + 0.0125 * n;
-    return steps * perStep + 0.3;
+    const perStep = backend === "webgpu" ? 0.0035 + 0.0001 * n : 0.004 + 0.0068 * n;
+    const overhead = backend === "webgpu" ? 0.18 : 0.3;
+    return steps * perStep + overhead;
   }
 
   function formatSeconds(seconds) {
@@ -308,6 +501,8 @@
 
   function updateEtas() {
     const backend = state.backend;
+    const targetMode = Boolean(state.target);
+    const batch = targetMode ? targetConfig(backend, state.target).batch : state.count;
     for (const el of els.etas) {
       const id = el.dataset.eta;
       if (!backend) {
@@ -315,13 +510,18 @@
         el.classList.remove("is-slow");
         continue;
       }
-      const seconds = estimateSeconds(id, backend, state.count);
+      const seconds = estimateSeconds(id, backend, batch);
       el.textContent = `~${formatSeconds(seconds)}`;
       el.classList.toggle("is-slow", seconds > 20);
-      el.title = `Rough estimate for ${state.count} digit${state.count === 1 ? "" : "s"} on ${backendName(backend)}`;
+      el.title = targetMode
+        ? `Rough estimate per ${batch}-candidate batch on ${backendName(backend)}; target mode repeats batches until every digit is matched`
+        : `Rough estimate for ${state.count} digit${state.count === 1 ? "" : "s"} on ${backendName(backend)}`;
     }
     if (!backend) {
       els.etaBasis.textContent = "Estimates load with the model.";
+    } else if (targetMode) {
+      const seconds = estimateSeconds(state.sampler, backend, batch);
+      els.etaBasis.textContent = `Target mode samples ${batch}-candidate batches on ${backendName(backend)} (~${formatSeconds(seconds)} each) until every digit is matched.`;
     } else {
       els.etaBasis.textContent = `Rough estimates for ${state.count} digit${state.count === 1 ? "" : "s"} on ${backendName(backend)}. First run is a little slower.`;
     }
@@ -365,7 +565,8 @@
   }
 
   function formatConfidence(confidence) {
-    return `${(confidence * 100).toFixed(1)}%`;
+    if (confidence >= 0.99995) return ">99.99%";
+    return `${(confidence * 100).toFixed(2)}%`;
   }
 
   // The classifier only reads finished samples: one tiny CNN pass per batch.
@@ -447,8 +648,65 @@
   }
 
   // ── generation ───────────────────────────────────────────────────────────
+  async function sampleBatch(x, count, sampler, gauss, onStep) {
+    if (sampler.kind === "ddim") {
+      const seq = ddimSequence(sampler.steps);
+      for (let k = 0; k < seq.length; k++) {
+        const t = seq[k];
+        const eps = await predict(x, count, t);
+        const s0 = sqrtAlphaBar[t];
+        const s1 = sqrtOneMinusAlphaBar[t];
+
+        if (k === seq.length - 1) {
+          // Final x0 prediction at t = 0.
+          for (let i = 0; i < x.length; i++) {
+            x[i] = (x[i] - s1 * eps[i]) / s0;
+          }
+        } else {
+          const next = seq[k + 1];
+          const sp0 = sqrtAlphaBar[next];
+          const sp1 = sqrtOneMinusAlphaBar[next];
+          for (let i = 0; i < x.length; i++) {
+            const x0 = (x[i] - s1 * eps[i]) / s0;
+            x[i] = sp0 * x0 + sp1 * eps[i];
+          }
+        }
+        await onStep(k + 1, seq.length, `Denoising · step ${k + 1} / ${seq.length}`);
+      }
+    } else {
+      // Ancestral DDPM sampler, zero-based t = 999 … 0.
+      for (let t = T - 1; t >= 0; t--) {
+        const eps = await predict(x, count, t);
+        const a = alpha[t];
+        const invSqrtA = 1 / sqrtAlpha[t];
+        const noiseCoeff = (1 - a) / sqrtOneMinusAlphaBar[t];
+        const sigma = sqrtBeta[t];
+
+        if (t > 0) {
+          for (let i = 0; i < x.length; i++) {
+            x[i] = invSqrtA * (x[i] - noiseCoeff * eps[i]) + sigma * gauss();
+          }
+        } else {
+          for (let i = 0; i < x.length; i++) {
+            x[i] = invSqrtA * (x[i] - noiseCoeff * eps[i]);
+          }
+        }
+        const completed = T - t;
+        await onStep(completed, T, `Denoising · step ${completed} / ${T}`);
+      }
+    }
+    for (let i = 0; i < x.length; i++) {
+      x[i] = x[i] < 0 ? 0 : x[i] > 1 ? 1 : x[i];
+    }
+  }
+
   async function generate() {
     if (!state.session || state.generating || state.loading) return;
+    const target = readTargetInput();
+    if (target) {
+      await generateTarget(target);
+      return;
+    }
 
     const samplerId = state.sampler;
     const sampler = SAMPLERS[samplerId];
@@ -456,19 +714,19 @@
     const seed = resolveSeed();
 
     state.generating = true;
+    state.lastMode = "grid";
     state.lastDigits = null;
     state.lastLabels = null;
+    state.lastStrip = null;
     updateDownloadButton();
     setControlsDisabled(true);
     syncGenerateButton();
     setRuntime("busy", `Sampling · ${count} digit${count === 1 ? "" : "s"} · ${backendName(state.backend)}`);
+    setStageMode("grid");
     buildGrid(count);
     updateBadges(seed, samplerId);
     setOverlay(false);
     setProgress(0, "Starting from pure noise", "0% · starting from pure noise");
-
-    const seq = sampler.kind === "ddim" ? ddimSequence(sampler.steps) : null;
-    const totalSteps = seq ? seq.length : T;
 
     // One seeded stream drives the initial noise and (for DDPM) every z draw.
     const rng = mulberry32(seed);
@@ -483,72 +741,23 @@
     const started = performance.now();
     let lastPaint = 0;
     let lastYield = started;
-    let completed = 0;
 
-    const advance = async (label) => {
-      completed += 1;
+    const advance = async (completed, total, label) => {
       const now = performance.now();
-      const fraction = completed / totalSteps;
+      const fraction = completed / total;
       setProgress(fraction, label);
-      if (now - lastPaint > 36 || completed === totalSteps) {
+      if (now - lastPaint > 36 || completed === total) {
         drawGrid(x, count, true);
         lastPaint = now;
       }
-      if (now - lastYield > 48 || completed === totalSteps) {
+      if (now - lastYield > 48 || completed === total) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         lastYield = performance.now();
       }
     };
 
     try {
-      if (sampler.kind === "ddim") {
-        for (let k = 0; k < seq.length; k++) {
-          const t = seq[k];
-          const eps = await predict(x, count, t);
-          const s0 = sqrtAlphaBar[t];
-          const s1 = sqrtOneMinusAlphaBar[t];
-
-          if (k === seq.length - 1) {
-            // Final x0 prediction at t = 0.
-            for (let i = 0; i < x.length; i++) {
-              x[i] = (x[i] - s1 * eps[i]) / s0;
-            }
-          } else {
-            const next = seq[k + 1];
-            const sp0 = sqrtAlphaBar[next];
-            const sp1 = sqrtOneMinusAlphaBar[next];
-            for (let i = 0; i < x.length; i++) {
-              const x0 = (x[i] - s1 * eps[i]) / s0;
-              x[i] = sp0 * x0 + sp1 * eps[i];
-            }
-          }
-          await advance(`Denoising · step ${k + 1} / ${seq.length}`);
-        }
-      } else {
-        // Ancestral DDPM sampler, zero-based t = 999 … 0.
-        for (let t = T - 1; t >= 0; t--) {
-          const eps = await predict(x, count, t);
-          const a = alpha[t];
-          const invSqrtA = 1 / sqrtAlpha[t];
-          const noiseCoeff = (1 - a) / sqrtOneMinusAlphaBar[t];
-          const sigma = sqrtBeta[t];
-
-          if (t > 0) {
-            for (let i = 0; i < x.length; i++) {
-              x[i] = invSqrtA * (x[i] - noiseCoeff * eps[i]) + sigma * gauss();
-            }
-          } else {
-            for (let i = 0; i < x.length; i++) {
-              x[i] = invSqrtA * (x[i] - noiseCoeff * eps[i]);
-            }
-          }
-          await advance(`Denoising · step ${T - t} / ${T}`);
-        }
-      }
-
-      for (let i = 0; i < x.length; i++) {
-        x[i] = x[i] < 0 ? 0 : x[i] > 1 ? 1 : x[i];
-      }
+      await sampleBatch(x, count, sampler, gauss, advance);
       drawGrid(x, count, true);
 
       const elapsed = (performance.now() - started) / 1000;
@@ -602,8 +811,159 @@
     }
   }
 
+  async function generateTarget(target) {
+    const samplerId = state.sampler;
+    const sampler = SAMPLERS[samplerId];
+    const seed = resolveSeed();
+    const length = target.length;
+    const counts = new Array(10).fill(0);
+    for (const ch of target) counts[ch.charCodeAt(0) - 48] += 1;
+    const { batch: batchSize, maxBatches } = targetConfig(state.backend, target);
+
+    state.generating = true;
+    state.lastMode = "target";
+    state.lastDigits = null;
+    state.lastLabels = null;
+    state.lastStrip = null;
+    updateDownloadButton();
+    setControlsDisabled(true);
+    syncGenerateButton();
+    setRuntime("busy", `Matching ${target} · sampling candidates · ${backendName(state.backend)}`);
+    updateBadges(seed, samplerId);
+    prepareTargetStage(target, true);
+    setOverlay(false);
+    setProgress(0, `Sampling candidates for ${target}`);
+
+    const seq = sampler.kind === "ddim" ? ddimSequence(sampler.steps) : null;
+    const totalSteps = seq ? seq.length : T;
+    const rng = mulberry32(seed);
+    const gauss = makeGaussian(rng);
+    const pools = Array.from({ length: 10 }, () => []);
+    const started = performance.now();
+    let batchesDone = 0;
+    let readCount = 0;
+    let selection = null;
+    let lastYield = started;
+
+    const advance = async (batch, completed, label) => {
+      const now = performance.now();
+      const fraction = ((batch - 1) + completed / totalSteps) / maxBatches;
+      setProgress(fraction, label);
+      if (now - lastYield > 48 || completed === totalSteps) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
+    };
+
+    try {
+      for (let batch = 1; batch <= maxBatches; batch++) {
+        const x = new Float32Array(batchSize * PIXELS);
+        for (let i = 0; i < x.length; i++) x[i] = gauss();
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+        await sampleBatch(x, batchSize, sampler, gauss, async (completed, total) => {
+          await advance(batch, completed, `Batch ${batch} of up to ${maxBatches} · denoising ${completed} / ${total}`);
+        });
+
+        const labels = await classify(x, batchSize);
+        batchesDone = batch;
+        readCount += batchSize;
+        for (let n = 0; n < batchSize; n++) {
+          const label = labels[n];
+          if (counts[label.digit] === 0) continue;
+          const entry = {
+            confidence: label.confidence,
+            data: x.slice(n * PIXELS, (n + 1) * PIXELS),
+          };
+          const pool = pools[label.digit];
+          pool.push(entry);
+          pool.sort((a, b) => b.confidence - a.confidence);
+          if (pool.length > counts[label.digit]) pool.length = counts[label.digit];
+        }
+
+        selection = selectTargetEntries(target, pools);
+        const found = selection.filter(Boolean).length;
+        updateTargetChips(selection);
+        els.targetStage.classList.remove("has-image");
+        els.targetMeta.textContent = `Batch ${batch} of up to ${maxBatches} · ${readCount} candidates read · ${found} / ${length} digits matched`;
+        const filled = found === length;
+        const minConfidence = filled ? Math.min(...selection.map((entry) => entry.confidence)) : 0;
+        if (filled && minConfidence >= TARGET_MIN_CONFIDENCE) break;
+        if (batch < maxBatches) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      selection = selection || new Array(length).fill(null);
+      const confident = selection.map((entry) => Boolean(entry) && entry.confidence >= TARGET_MIN_CONFIDENCE);
+      const confidentCount = confident.filter(Boolean).length;
+      if (confidentCount < length) {
+        const missingDigits = [];
+        selection.forEach((entry, index) => {
+          if (confident[index]) return;
+          const slot = state.stripChips[index];
+          if (slot) {
+            slot.chip.classList.remove("is-pending", "is-found");
+            slot.chip.classList.add("is-missing");
+            slot.conf.textContent = entry ? formatConfidence(entry.confidence) : "not found";
+          }
+          const ch = target[index];
+          if (!missingDigits.includes(ch)) missingDigits.push(ch);
+        });
+        const elapsed = (performance.now() - started) / 1000;
+        state.generating = false;
+        setControlsDisabled(false);
+        updateDownloadButton();
+        syncGenerateButton();
+        setRuntime("error", `No confident match for ${missingDigits.join(", ")}`);
+        els.targetStage.classList.remove("has-image");
+        els.targetStage.classList.add("is-missing");
+        els.targetEmpty.textContent = `No confident match for ${target.split("").join(" · ")}`;
+        els.targetMeta.textContent = `No confident match for ${missingDigits.join(", ")} in ${readCount} candidates. Try another seed.`;
+        const label = `Done · ${confidentCount} / ${length} matched in ${formatSeconds(elapsed)} — try another seed`;
+        setProgress(1, label, `100% · ${label}`);
+        return;
+      }
+
+      const elapsed = (performance.now() - started) / 1000;
+      const strip = {
+        target,
+        dataList: selection.map((entry) => entry.data),
+        labels: Array.from(target, (ch, index) => ({ digit: Number(ch), confidence: selection[index].confidence })),
+        seed,
+        samplerId,
+        backend: state.backend,
+        seconds: elapsed,
+        candidates: readCount,
+        batches: batchesDone,
+      };
+      state.lastStrip = strip;
+      state.lastMeta = { seed, samplerId, target, backend: state.backend, seconds: elapsed, candidates: readCount };
+      showTargetResult(strip);
+
+      const timeLabel = elapsed < 10 ? `${elapsed.toFixed(2)} s` : `${elapsed.toFixed(1)} s`;
+      const doneLabel = `Done · ${target} matched from ${readCount} candidates in ${timeLabel}`;
+      state.generating = false;
+      setControlsDisabled(false);
+      updateDownloadButton();
+      syncGenerateButton();
+      resetRuntimeReady();
+      setProgress(1, doneLabel, `100% · ${doneLabel}`);
+    } catch (error) {
+      console.error("Target generation failed:", error);
+      state.generating = false;
+      setControlsDisabled(false);
+      updateDownloadButton();
+      syncGenerateButton();
+      setRuntime("error", "Generation failed");
+      showOverlayError("Generation failed", "Something went wrong while sampling. Check the console, then try again.");
+    }
+  }
+
   // ── PNG export ───────────────────────────────────────────────────────────
   function downloadPng() {
+    if (state.lastMode === "target") {
+      if (state.lastStrip) downloadStripPng(state.lastStrip);
+      return;
+    }
     if (!state.lastDigits) return;
     const meta = state.lastMeta || { seed: "", count: state.count };
     const count = state.lastMeta ? meta.count : state.count;
@@ -692,30 +1052,99 @@
     }, "image/png");
   }
 
-  // ── stage reset on count / sampler changes ───────────────────────────────
+  function downloadStripPng(strip) {
+    const composed = composeStrip(strip.dataList);
+    const scale = Math.max(6, Math.min(20, Math.floor(1200 / composed.width)));
+    const stripW = composed.width * scale;
+    const stripH = composed.height * scale;
+    const footerH = 56;
+    const pad = 28;
+    const cardW = stripW;
+    const cardH = stripH + footerH;
+    const canvas = document.createElement("canvas");
+    canvas.width = cardW + pad * 2;
+    canvas.height = cardH + pad * 2;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#0b0d12";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+
+    const source = document.createElement("canvas");
+    paintCanvas(source, composed.width, composed.height, composed.pixels);
+
+    ctx.fillStyle = "#050609";
+    ctx.fillRect(pad, pad, cardW, stripH);
+    ctx.drawImage(source, pad, pad, stripW, stripH);
+
+    ctx.fillStyle = "#12151d";
+    ctx.fillRect(pad, pad + stripH, cardW, footerH);
+    ctx.strokeStyle = "#2b303b";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad + 1, pad + 1, cardW - 2, cardH - 2);
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + stripH);
+    ctx.lineTo(pad + cardW, pad + stripH);
+    ctx.stroke();
+
+    const midY = pad + stripH + footerH / 2 + 1;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#8f97a5";
+    ctx.font = '500 14px "JetBrains Mono", Consolas, monospace';
+    ctx.fillText("target", pad + 18, midY);
+    ctx.fillStyle = "#ff8b66";
+    ctx.font = '700 30px "JetBrains Mono", Consolas, monospace';
+    ctx.fillText(strip.target, pad + 84, midY);
+    const lowest = Math.min(...strip.labels.map((label) => label.confidence));
+    ctx.fillStyle = "#c8cdd6";
+    ctx.font = '500 15px "JetBrains Mono", Consolas, monospace';
+    ctx.textAlign = "right";
+    ctx.fillText(`seed ${strip.seed} · min conf ${formatConfidence(lowest)}`, pad + cardW - 18, midY);
+
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ddpm-mnist-seed-${strip.seed}-target-${strip.target}.png`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }, "image/png");
+  }
+
+  // ── stage reset on sampler / target changes ──────────────────────────────
+  function syncTargetMode() {
+    const target = readTargetInput();
+    state.target = target;
+    if (els.target.value !== target) els.target.value = target;
+    els.targetHint.textContent = target
+      ? "Candidate batches are sampled from the unconditional U-Net; the CNN keeps its most confident match per digit."
+      : "Target is blank — Generate makes 9 random digits.";
+    updateEtas();
+    syncGenerateButton();
+    if (!state.generating) resetStage();
+  }
+
   function resetStage() {
     if (state.generating) return;
     state.lastDigits = null;
     state.lastLabels = null;
     state.lastMeta = null;
-    buildGrid(state.count);
+    state.lastStrip = null;
+    state.lastMode = state.target ? "target" : "grid";
     updateDownloadButton();
     updateBadges(readSeedInput(), state.sampler);
-    setOverlay(false);
+    if (!state.loading) setOverlay(false);
+    if (state.target) {
+      prepareTargetStage(state.target);
+    } else {
+      setStageMode("grid");
+      buildGrid(state.count);
+    }
     setProgress(0, state.session ? "Ready to generate" : "Waiting for model");
     if (state.session) resetRuntimeReady();
-  }
-
-  function selectCount(next) {
-    if (state.generating || next === state.count) return;
-    state.count = next;
-    els.countBtns.forEach((btn) => {
-      const active = Number(btn.dataset.count) === next;
-      btn.classList.toggle("is-active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-    });
-    updateEtas();
-    resetStage();
   }
 
   function selectSampler(next) {
@@ -740,15 +1169,16 @@
       if (seed !== null && els.seed.value !== String(seed)) els.seed.value = String(seed);
     });
 
+    els.target.addEventListener("input", () => {
+      const cleaned = els.target.value.replace(/\D+/g, "").slice(0, TARGET_MAX);
+      if (cleaned !== els.target.value) els.target.value = cleaned;
+      syncTargetMode();
+    });
+
     els.randomSeed.addEventListener("click", () => {
       if (state.generating) return;
       els.seed.value = String(randomSeedValue());
       if (state.session && !state.loading) generate();
-    });
-
-    els.countRow.addEventListener("click", (event) => {
-      const btn = event.target.closest(".count-btn");
-      if (btn) selectCount(Number(btn.dataset.count));
     });
 
     els.samplerInputs.forEach((input) => {
@@ -770,9 +1200,9 @@
 
   // ── boot ─────────────────────────────────────────────────────────────────
   async function boot() {
-    buildGrid(state.count);
     bindEvents();
-    updateBadges(readSeedInput(), state.sampler);
+    state.target = readTargetInput();
+    syncTargetMode();
     setProgress(0, "Waiting for model");
     setRuntime("loading", "Loading models · 0%");
     syncGenerateButton();

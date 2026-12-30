@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DDPM from Scratch — MNIST Digit Generator</title>
-  <meta name="description" content="A 2.21M-parameter DDPM U-Net trained from scratch on MNIST. Enter a seed and watch noise turn into digits, entirely in your browser.">
+  <meta name="description" content="A 2.21M-parameter DDPM U-Net trained from scratch on MNIST. Enter a seed to match a requested strip like 9738 or clear the target for random digits, entirely in your browser.">
   <meta name="theme-color" content="#f3efe5">
   <meta property="og:title" content="DDPM from Scratch — Noise in. Digits out.">
-  <meta property="og:description" content="A 2.21M-parameter diffusion U-Net on MNIST. Runs 100% in your browser — no inference server.">
+  <meta property="og:description" content="A 2.21M-parameter diffusion U-Net on MNIST. Runs 100% in your browser — match a requested strip like 9738 or generate random digits, no inference server.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://rajeev-kumar-se.github.io/image-generation-demo/">
   <meta property="og:site_name" content="DDPM from Scratch">
@@ -62,7 +62,7 @@
       </div>
       <div class="hero-side">
         <p class="lede">
-          A <strong>2.21M-parameter U-Net</strong> trained from scratch on MNIST. Pick a seed, choose a sampler, and watch pure Gaussian noise resolve into handwritten digits — right here in your browser.
+          A <strong>2.21M-parameter U-Net</strong> trained from scratch on MNIST. Pick a seed, choose a sampler, and watch pure Gaussian noise resolve into handwritten digits — or type a target like <strong>9738</strong> or <strong>3456</strong> to match and join a strip. Everything runs in your browser.
         </p>
         <dl class="hero-stats" aria-label="Model at a glance">
           <div class="stat">
@@ -104,18 +104,14 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
             </div>
-            <p class="hint" id="seed-hint">Reuse the seed, digit count and sampler to repeat a run.</p>
+            <p class="hint" id="seed-hint">Reuse the seed, digits and sampler to repeat a run.</p>
           </div>
 
-          <fieldset class="field">
-            <legend class="field-label"><span class="step-no">02</span> Digits</legend>
-            <div class="count-row" id="count-row" role="group" aria-label="Number of digits to generate">
-              <button type="button" class="count-btn" data-count="1" aria-pressed="false">1</button>
-              <button type="button" class="count-btn" data-count="3" aria-pressed="false">3</button>
-              <button type="button" class="count-btn" data-count="6" aria-pressed="false">6</button>
-              <button type="button" class="count-btn is-active" data-count="9" aria-pressed="true">9</button>
-            </div>
-          </fieldset>
+          <div class="field" id="target-field">
+            <label class="field-label" for="target"><span class="step-no">02</span> Target digits</label>
+            <input id="target" name="target" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8" value="9738" placeholder="e.g. 9738" spellcheck="false" aria-describedby="target-hint">
+            <p class="hint" id="target-hint">Type 1–8 digits to match and join a strip, or clear this field for 9 random digits.</p>
+          </div>
 
           <fieldset class="field sampler-field">
             <legend class="field-label"><span class="step-no">03</span> Sampler</legend>
@@ -169,16 +165,25 @@
             <div class="stage-title">
               <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="4" height="4"/><rect x="6" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="6" width="4" height="4"/><rect x="11" y="6" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="6" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/></svg>
               <span>Output canvas</span>
-              <span class="stage-dim">32 × 32 px</span>
+              <span class="stage-dim" id="stage-dim">32 × 32 px</span>
             </div>
             <div class="badges">
               <span class="badge" id="badge-seed">seed 42</span>
+              <span class="badge badge-accent" id="badge-target" hidden>target</span>
               <span class="badge badge-accent" id="badge-sampler">DDIM · 50</span>
             </div>
           </div>
 
           <div class="canvas-shell">
             <div class="digit-grid" id="digit-grid" aria-label="Generated digits"></div>
+            <div class="target-stage" id="target-stage" hidden>
+              <div class="target-frame" id="target-frame">
+                <canvas class="target-canvas" id="target-canvas" width="1" height="32" role="img" aria-label="Requested digit strip"></canvas>
+                <div class="target-empty" id="target-empty">Press Generate to draw a target strip</div>
+              </div>
+              <div class="target-chips" id="target-chips" aria-hidden="true"></div>
+              <p class="target-meta" id="target-meta"></p>
+            </div>
             <div class="stage-overlay" id="stage-overlay">
               <div class="loader-ring" aria-hidden="true"></div>
               <p class="overlay-title" id="overlay-title">Downloading the models…</p>
@@ -186,7 +191,7 @@
             </div>
           </div>
 
-          <p class="classifier-note"><strong>Labels are read, not requested.</strong> This generator is unconditional. Each tile’s footer shows what a separate 0.54M-parameter MNIST CNN classifier (97.85% accuracy on 2,000 held-out MNIST images) reads in the finished 32×32 image.</p>
+          <p class="classifier-note"><strong>The U-Net is unconditional.</strong> Each readout shows what a separate 0.54M-parameter MNIST CNN classifier (97.85% accuracy on 2,000 held-out MNIST images) sees in the finished 32×32 image. Target mode uses that classifier to keep the most confident candidate for each requested digit; it never conditions or guides the diffusion steps.</p>
 
           <div class="stage-foot">
             <div class="progress-wrap">

@@ -5,19 +5,23 @@
 A 2.21M-parameter denoising diffusion model (`SimpleUNet`, trained from scratch on
 MNIST for 50,000 steps; the deployed export is the 50k EMA checkpoint, training
 seed 1) running **entirely in the browser**. Enter a seed, pick a
-sampler, and watch pure Gaussian noise turn into handwritten digits. A separate
-0.54M-parameter MNIST CNN then reads each finished 32×32 sample and labels it
-with a digit and a confidence.
+sampler, and watch pure Gaussian noise resolve into a requested strip like `9738`
+(the default target) — or clear the target for 9 random handwritten digits. A
+separate 0.54M-parameter MNIST CNN reads each finished 32×32 sample, labelling it
+with a digit and a confidence; in target mode those reads also select the best
+candidate for each requested digit.
 
 There is no backend, no container, no GPU bill and nothing to keep warm. The
 site is a folder of static files on GitHub Pages; inference happens on the
 visitor's machine through [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/)
 (WebGPU when available, WebAssembly otherwise).
 
-> The generator is **unconditional**: it does not take a digit label. You can
-> set the random seed, but you cannot request a particular digit.
-> The `reads N` footer on each tile is what the classifier predicts for the
-> finished image — it never feeds back into sampling.
+> The diffusion U-Net is **unconditional**: it never receives a digit label, and
+> the diffusion steps are never guided. Target mode is **selection after
+> sampling**: it draws candidate batches from the same model, runs the CNN over
+> each finished batch, and keeps the most confident candidate whose predicted
+> digit matches each requested position. In random mode the classifier only
+> reads finished tiles and never affects sampling.
 
 ---
 
@@ -33,14 +37,41 @@ visitor's machine through [ONNX Runtime Web](https://onnxruntime.ai/docs/tutoria
 | ONNX Runtime Web 1.31.1 | vendored in `vendor/ort/` — no CDN at runtime |
 | Fonts | Google Fonts (Instrument Serif, Space Grotesk, JetBrains Mono), with system fallbacks |
 
-Each generation batches all N digits into one ONNX call per step
-(`x: float32[N,1,32,32]`, `t: int64[N]` → `eps: float32[N,1,32,32]`).
+Each generation batches its samples into one ONNX call per step
+(`x: float32[N,1,32,32]`, `t: int64[N]` → `eps: float32[N,1,32,32]`): `N` is 9
+for the random grid, and 32 (WebGPU) or 8 (WebAssembly) per candidate batch in
+target mode.
 
-After sampling, the finished (clamped to `[0, 1]`) tiles are passed once through
-the classifier in a single batch (`x: float32[N,1,32,32]` →
+After sampling, the finished (clamped to `[0, 1]`) images are passed once through
+the classifier in a batch (`x: float32[N,1,32,32]` →
 `logits: float32[N,10]`). Softmax gives the predicted digit and confidence shown
-in each tile footer. The classifier always runs on CPU/WASM — it is tiny and has
-no WebGPU shader-compile cost.
+in each tile footer or strip readout. The classifier always runs on CPU/WASM —
+it is tiny and has no WebGPU shader-compile cost.
+
+### Target digits (selection, not conditioning)
+
+**Target digits** is prefilled with `9738`; type any 1–8 digits and press
+**Generate strip** (or use the random-seed button). Clear the field to switch
+back to a 9-digit random grid.
+
+1. The unconditional U-Net samples a batch of finished candidates with the same
+   `seed`, schedule and sampler as random mode.
+2. The CNN classifies the whole batch and each requested digit position keeps the
+   highest-confidence candidate whose predicted digit matches (distinct samples
+   for repeated digits, e.g. `0000`).
+3. Batches repeat until every position is matched with at least 99% classifier
+   confidence, or the search budget is exhausted (WebGPU: 32 candidates per
+   batch, up to 4–6 batches depending on repeats; WASM: 8 per batch, up to 8–16).
+   If a digit still has no confident match, the demo says which one failed
+   instead of showing an unmatched sample.
+4. The selected 32×32 samples are cropped to their ink bounding box (pixels
+   > 0.12, 1 px margin), baseline-aligned on a 32 px canvas and joined with a 3 px
+   gap. The strip readout shows the classifier confidence for each digit.
+
+Changing the target does not require re-training or a conditional model — it only
+changes which finished samples are selected. Because candidate batches differ
+in size from the 9-digit grid, the same seed produces a different sample sequence
+from random mode; reuse seed + target + sampler + runtime to repeat a strip.
 
 ### Samplers
 
@@ -59,10 +90,10 @@ clamped between steps (clamping it mid-trajectory visibly destroys samples);
 only the final output is clamped to `[0, 1]`. DDPM follows Algorithm 2 from
 Ho et al. with zero-based timesteps `999 … 0`; the last step adds no noise.
 
-For repeatability, keep the seed, sampler, digit count and runtime fixed.
-DDPM draws additional noise from one shared random stream at each reverse
-step, so changing batch size can change even the first tile. WebGPU and
-WebAssembly can also produce slightly different floating-point results.
+For repeatability, keep the seed, sampler, target string (or blank random grid),
+mode and runtime fixed. DDPM draws additional noise from one shared random stream
+at each reverse step, so changing batch size can change even the first tile.
+WebGPU and WebAssembly can also produce slightly different floating-point results.
 
 ### Runtime behaviour
 
@@ -72,14 +103,16 @@ WebAssembly can also produce slightly different floating-point results.
   fails, it silently falls back to the **WebAssembly** session.
 - Add `?backend=wasm` to the URL to force the U-Net onto WebAssembly (useful on
   machines with flaky GPU drivers).
-- Digit counts are **1 / 3 / 6 / 9**. Seed `42`, 9 digits, DDIM 50 runs
-  automatically on first load. Controls are disabled while a run is in progress;
-  the empty grid overlays a loading / error panel if a model cannot be fetched,
-  with a reload button.
-- When sampling finishes, the classifier runs once over the batch and fills in
-  each tile's `reads <digit>` footer with its confidence. Each footer is also
-  written into the downloaded PNG, and the canvas `aria-label`s read out the
-  predicted digit and confidence.
+- **Target digits** is prefilled with `9738` for a joined strip (1–8 digits);
+  clear it to generate a 9-digit random grid. Seed `42`, target `9738`, DDIM 50
+  runs automatically on first load. Controls are disabled while a run is in
+  progress; the canvas overlays a loading / error panel if a model cannot be
+  fetched, with a reload button.
+- When random-mode sampling finishes, the classifier runs once over the batch and
+  fills in each tile's `reads <digit>` footer with its confidence. In target mode
+  the progress bar reports candidate batches and matched positions, then the
+  strip canvas, per-digit confidence chips and a candidate-count note replace the
+  grid. Each view also has a descriptive `aria-label`.
 - GitHub Pages cannot send `Cross-Origin-Opener-Policy` /
   `Cross-Origin-Embedder-Policy`, so `SharedArrayBuffer` is unavailable and the
   WASM runtime runs **single-threaded**. The code still uses multiple threads
@@ -89,7 +122,9 @@ WebAssembly can also produce slightly different floating-point results.
   A cold first visit transfers roughly 18–19 MB in total.
 - **PNG** downloads the current grid as 256 px nearest-upsampled tiles with a
   label footer (`reads 4 · 99.8%`) on a dark canvas, named
-  `ddpm-mnist-seed-<seed>-<count>digits.png`.
+  `ddpm-mnist-seed-<seed>-<count>digits.png`. In target mode it downloads the
+  joined strip with a `target <digits> · seed <seed> · min conf <value>` footer,
+  named `ddpm-mnist-seed-<seed>-target-<target>.png`.
 
 ### Model quality
 
@@ -119,7 +154,8 @@ Evaluated on the deployed checkpoint (`checkpoints/long/seed1_ema_step50000.pt`,
   5.04 vs 5.01 for real test images (min 1.20 vs real min 1.28) — no copies.
 - Digit-label classifier: `MnistCNN` (Conv 32 → pool → Conv 64 → pool → FC 128 →
   FC 10), 544,522 parameters, 97.85% on 2,000 held-out 32×32 MNIST test
-  images. It only reads finished samples; it has no influence on generation.
+  images. It never conditions or guides diffusion steps; in random mode it only
+  reads finished samples, and in target mode it selects among finished candidates.
 - SimpleUNet: 3 down / 3 up blocks, Conv3×3 · BatchNorm · ReLU, sinusoidal
   timestep embedding → 2-layer MLP → per-block bias, 2,212,481 parameters.
 - Training: 50,000 steps · batch 256 · 500-step warmup + cosine Adam 3e-4 → 1e-5 ·
@@ -150,7 +186,7 @@ The site's **Charts** section ([`#charts`](./index.html#charts)) embeds 17 PNGs 
 .
 ├─ index.html                 single-page app
 ├─ styles.css                 warm editorial theme, responsive + reduced-motion
-├─ app.js                     schedules, RNG, DDIM/DDPM loops, classifier, UI, PNG export
+├─ app.js                     schedules, RNG, DDIM/DDPM loops, target selection, classifier, UI, PNG export
 ├─ favicon.svg
 ├─ .nojekyll                  keep vendor/ and assets/ untouched by Jekyll
 ├─ model/
